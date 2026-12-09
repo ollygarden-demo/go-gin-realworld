@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"gorm.io/plugin/opentelemetry/tracing"
 
 	"github.com/gothinkster/golang-gin-realworld-example-app/articles"
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
+	"github.com/gothinkster/golang-gin-realworld-example-app/instrumentation"
 	"github.com/gothinkster/golang-gin-realworld-example-app/users"
 	"gorm.io/gorm"
 )
@@ -23,7 +27,12 @@ func Migrate(db *gorm.DB) {
 
 func main() {
 
+	if shutdown, err := instrumentation.Setup(context.Background(), "go-gin-realworld"); err == nil {
+		defer shutdown(context.Background())
+	}
 	db := common.Init()
+	if err := db.Use(tracing.NewPlugin(tracing.WithoutQueryVariables(), tracing.WithoutMetrics())); err != nil {
+	}
 	Migrate(db)
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -32,7 +41,8 @@ func main() {
 		defer sqlDB.Close()
 	}
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Logger(), otelgin.Middleware("go-gin-realworld"), gin.Recovery(), instrumentation.HTTPFailures())
 
 	// Disable automatic redirect for trailing slashes
 	// This prevents POST body from being lost during redirects
@@ -64,6 +74,7 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
+	instrumentation.Logger.Info("process ready", "event.name", "process.ready", "server.port", port)
 	if err := r.Run(":" + port); err != nil {
 		log.Fatal("failed to start server:", err)
 	}

@@ -4,7 +4,10 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
+	"github.com/gothinkster/golang-gin-realworld-example-app/instrumentation"
 	"github.com/gothinkster/golang-gin-realworld-example-app/users"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"net/http"
 	"strconv"
@@ -86,14 +89,23 @@ func ArticleFeed(c *gin.Context) {
 }
 
 func ArticleRetrieve(c *gin.Context) {
+	span := trace.SpanFromContext(c.Request.Context())
 	slug := c.Param("slug")
-	articleModel, err := FindOneArticle(&ArticleModel{Slug: slug})
+	articleModel, err := FindOneArticle(&ArticleModel{Slug: slug}, c.Request.Context())
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			span.SetAttributes(attribute.String("app.discover_articles.outcome", "article_not_found"))
+			instrumentation.Logger.WarnContext(c.Request.Context(), "article retrieval rejected", "event.name", "discover_articles.rejected", "app.discover_articles.outcome", "article_not_found")
+		} else {
+			span.SetAttributes(attribute.String("app.discover_articles.outcome", "article_query_error"), attribute.String("error.type", "database_error"))
+			instrumentation.Logger.ErrorContext(c.Request.Context(), "article retrieval failed", "event.name", "discover_articles.unexpected_failure", "app.discover_articles.outcome", "article_query_error", "error.type", "database_error")
+		}
 		c.JSON(http.StatusNotFound, common.NewError("articles", errors.New("Invalid slug")))
 		return
 	}
 	serializer := ArticleSerializer{c, articleModel}
 	c.JSON(http.StatusOK, gin.H{"article": serializer.Response()})
+	span.SetAttributes(attribute.String("app.discover_articles.outcome", "article_retrieved"))
 }
 
 func ArticleUpdate(c *gin.Context) {
