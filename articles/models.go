@@ -1,6 +1,7 @@
 package articles
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/gothinkster/golang-gin-realworld-example-app/common"
@@ -147,8 +148,14 @@ func SaveOne(data interface{}) error {
 	return err
 }
 
-func FindOneArticle(condition interface{}) (ArticleModel, error) {
+func FindOneArticle(condition interface{}, contexts ...context.Context) (ArticleModel, error) {
 	db := common.GetDB()
+	for _, ctx := range contexts {
+		if ctx != nil {
+			db = db.WithContext(ctx)
+			break
+		}
+	}
 	var model ArticleModel
 	err := db.Preload("Author.UserModel").Preload("Tags").Where(condition).First(&model).Error
 	return model, err
